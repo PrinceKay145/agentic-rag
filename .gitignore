@@ -1,0 +1,33 @@
+# Environment & secrets
+.env
+.env.local
+
+# Data & artifacts
+data/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+
+# macOS
+.DS_Store
+
+# IDE / tool configs
+.claude/
+.qodo/
+
+# Database files
+*.sqlite3
+*.db
+
+# Personal files
+next_projects.md
+next_projects.pdf
