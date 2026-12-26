@@ -45,16 +45,6 @@ class MLflowTracker:
         """Configure MLflow tracking URI and set/create the experiment."""
         mlflow.set_tracking_uri(self._settings.mlflow_tracking_uri)
 
-        experiment = mlflow.get_experiment_by_name(
-            self._settings.mlflow_experiment_name
-        )
-
-        if experiment is None:
-            mlflow.create_experiment(self._settings.mlflow_experiment_name)
-            logger.info(
-                "MLflow experiment create: {}",
-                self._settings.mlflow_experiment_name,
-            )
         mlflow.set_experiment(self._settings.mlflow_experiment_name)
         logger.info(
             "MLflowTracker ready | uri={} | experiment={}",
