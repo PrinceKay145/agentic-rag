@@ -185,6 +185,35 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([s["doc_id"] for s in data["sources"]], ["A"])
         self.assertNotIn("Unrelated", self.model.invoke.call_args.args[0][-1].content)
 
+    async def test_lazy_reranker_reused_across_requests_and_retries(self):
+        from agentic_rag.agents import retriever
+
+        retriever._get_reranker.cache_clear()
+        self.addCleanup(retriever._get_reranker.cache_clear)
+        load = Mock()
+        self.enterContext(
+            patch.dict(
+                sys.modules,
+                {"sentence_transformers": SimpleNamespace(CrossEncoder=load)},
+            )
+        )
+        await self.query()
+        load.assert_not_called()
+        self.enterContext(patch.object(self.settings, "rerank_top_k", 1))
+        self.search.return_value = []
+        await self.query()
+        load.assert_not_called()
+        self.search.return_value = [chunk("X", "Other"), chunk()]
+        load.return_value.predict.side_effect = [[1, 2], [1, 2], [2, 1]]
+        self.score.side_effect = [0.1, 0.9, 0.9]
+        first = await self.query()
+        second = await self.query(query="Other")
+        load.assert_called_once_with("cross-encoder/ms-marco-MiniLM-L-6-v2")
+        self.assertEqual(load.return_value.predict.call_count, 3)
+        self.assertEqual([s["doc_id"] for s in first["sources"]], ["A"])
+        self.assertEqual([s["doc_id"] for s in second["sources"]], ["X"])
+        self.assertEqual(second["sources"][0]["relevance_score"], 0.8808)
+
     async def test_exhaustion_is_explicit(self):
         self.score.return_value = 0.1
         data = await self.query()
