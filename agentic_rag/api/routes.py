@@ -62,10 +62,16 @@ async def query(
     if memory_context:
         state.update(memory_context)
     
-    config={"configurable":{"thread_id":request.session_id or "stateless"}}
-    t0=time.time()
+    config = None
+    if request.session_id:
+        config = {"configurable": {"thread_id": request.session_id}}
+    else:
+        # Keep the shared session graph intact without persisting anonymous turns.
+        graph = graph.copy(update={"checkpointer": None})
+
+    t0 = time.perf_counter()
     final_state = await graph.ainvoke(state, config=config)
-    latency_ms = int((time.time()-t0)*1000)
+    latency_ms = int((time.perf_counter() - t0) * 1000)
     logger.info(
         "Graph complete | latency={}ms | steps={}",
         latency_ms,
@@ -118,6 +124,7 @@ def _build_response(
         retrieval_attempts=attempts,
         validation_status=v_status,
         validator_score=v_score,
+        validator_method=final_state.get("validator_method"),
         validator_threshold=settings.validator_threshold,
     )
  

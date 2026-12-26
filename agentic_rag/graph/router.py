@@ -11,6 +11,7 @@ from __future__ import annotations
 from loguru import logger
  
 from agentic_rag.agents.state import GraphState
+from agentic_rag.core.schemas import ValidationStatus
  
  
 # ── Node name constants ───────────────────────────────────────────────────────
@@ -41,6 +42,9 @@ def should_retry(state: GraphState) -> str:
     from agentic_rag.core.config import get_settings
     max_attempts = get_settings().max_retrieval_attempts
  
+    if state.get("validation_status") == ValidationStatus.SKIPPED:
+        return SYNTHESISE
+
     if passed:
         logger.debug(
             "Router | validation passed after {} attempt(s) → synthesise",

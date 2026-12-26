@@ -70,9 +70,10 @@ class AgentTrace(BaseModel):
     validation_status: ValidationStatus = Field(
         description="Final Outcome of the Validation node"
     )
+    validator_method: str | None = None
     validator_score: float | None = Field(
         default=None, ge=0.0, le=1.0,
-        description="Last RAGAS faithfulness score produced by the Validator (None if skipped)."
+        description="RAGAS context relevance for the last retrieval, when available."
     )
     validator_threshold: float = Field(
         description="Score threshold the Validator was configured with."
@@ -102,7 +103,10 @@ class QueryRequest(BaseModel):
     @field_validator("query")
     @classmethod
     def strip_whitespace(cls, v: str) -> str:
-        return v.strip()
+        value = v.strip()
+        if not value:
+            raise ValueError("Query cannot be blank")
+        return value
 
 # Response models
 
@@ -172,6 +176,7 @@ class MLflowPayload(BaseModel):
     retrieval_attempts: int 
     validator_score: float | None
     validation_status: str
+    validator_method: str | None = None
     top_chunk_score: float | None       #relevance_score of sources[0], if any
     num_scores:int 
     latency_ms:int
@@ -188,6 +193,7 @@ class MLflowPayload(BaseModel):
             faithfulness_score=response.faithfulness_score,
             retrieval_attempts=response.agent_trace.retrieval_attempts,
             validator_score=response.agent_trace.validator_score,
+            validator_method=response.agent_trace.validator_method,
             validation_status=response.agent_trace.validation_status,
             top_chunk_score=top_score,
             num_scores=len(response.sources),

@@ -38,75 +38,55 @@ def make_validator_node(llm: Any):
         query = state["query"]
         attempt = state.get("retrieval_attempts", 1)
 
-        # ── Max retries guard ─────────────────────────────────────────────────
-        # If we've exhausted retries, skip validation and let Synthesiser
-        # produce a best-effort answer with whatever chunks we have.
-
         if attempt >= settings.max_retrieval_attempts:
-            logger.warning(
-                "Validator | max retries({}) reached - skipping, pasing through", settings.max_retrieval_attempts,
-            )
-            return {
-                "validation_passed": True,
-                "validation_status":ValidationStatus.SKIPPED,
-                "validation_score": None,
-                "steps": [AgentStep.VALIDATE],
-            }
-        if not chunks:
-            logger.warning("Validator | no chunks to validate - failing")
-            return {
-                "validation_passed": False,
-                "validation_status": ValidationStatus.FAILED,
-                "validation_score": 0.0,
-                "steps": [AgentStep.VALIDATE_FAIL],
-            }
-        score = _score_context_relevance(query, chunks, llm)
-
-        passed = score >= settings.validator_threshold
+            # Preserve the existing best-effort final attempt without claiming a pass.
+            status = ValidationStatus.SKIPPED
+            method, score = "max_attempts", None
+        elif not chunks:
+            status = ValidationStatus.FAILED
+            method, score = "empty", None
+        else:
+            score = _score_context_relevance(query, chunks, llm)
+            status = ValidationStatus.FAILED
+            if score is None:
+                # Keyword overlap may guide retry routing, never certify relevance.
+                method = "keyword"
+                if _keyword_heuristic(query, chunks) >= settings.validator_threshold:
+                    status = ValidationStatus.SKIPPED
+            else:
+                method = "ragas"
+                if score >= settings.validator_threshold:
+                    status = ValidationStatus.PASSED
 
         logger.info(
-            "Validator | score={:.3f} | threshold={:.2f} | passed={}",
-            score,
-            settings.validator_threshold,
-            passed,
+            "Validator | method={} | status={} | score={}", method, status, score
         )
-        if passed:
-            return {
-                "validation_passed":True,
-                "validation_status": ValidationStatus.PASSED,
-                "validation_score": round(score, 4),
-                "steps": [AgentStep.VALIDATE],
-            }
-        else:
-            return {
-                "validation_passed": False,
-                "validation_status": ValidationStatus.FAILED,
-                "validation_score": round(score, 4),
-                "steps": [AgentStep.VALIDATE_FAIL],
-            }
- 
+        return {
+            "validation_passed": status == ValidationStatus.PASSED,
+            "validation_status": status,
+            "validation_score": round(score, 4) if score is not None else None,
+            "validator_method": method,
+            "steps": [
+                AgentStep.VALIDATE_FAIL
+                if status == ValidationStatus.FAILED else AgentStep.VALIDATE
+            ],
+        }
+
     return validate
 
+
 def _score_context_relevance(
-    query: str,
-    chunks: list[dict[str, Any]],
-    llm: Any,
-) -> float:
-    """
-    Scores how relevant the retrieved chunks are to the query using
-    RAGAS context_relevancy metric.
- 
-    Falls back to a simple keyword-overlap heuristic if RAGAS fails
-    (e.g. RAGAS API change, network issue) so the graph never hard-crashes
-    at the validation step.
- 
-    Returns a float in [0.0, 1.0].
-    """
+    query: str, chunks: list[dict[str, Any]], llm: Any,
+) -> float | None:
+    """Only report a valid RAGAS relevance score."""
     try:
-        return _ragas_score(query, chunks, llm)
-    except Exception as e:
-        logger.warning("RAGAS scoring failed: {} - failing back to keyword heuristic", e)
-        return _keyword_heuristic(query, chunks)
+        score = _ragas_score(query, chunks, llm)
+        if 0.0 <= score <= 1.0:
+            return score
+    except Exception as exc:
+        logger.warning("RAGAS scoring failed: {}", exc)
+    return None
+
 
 def _ragas_score(
     query: str,
@@ -147,7 +127,7 @@ def _ragas_score(
 
     if isinstance(score, (list, tuple)):
         score = score[0]
-    return float(score) if score is not None else 0.0
+    return float(score)
 
 def _keyword_heuristic(
     query: str,
