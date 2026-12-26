@@ -100,6 +100,14 @@ def build_graph(
     return compiled
 
 @lru_cache(maxsize=1)
+def get_default_vector_store() -> BaseVectorStore:
+    """The worker's graph and health route use the same initialized store."""
+    from agentic_rag.storage.vector_store import get_vector_store
+
+    return get_vector_store()
+
+
+@lru_cache(maxsize=1)
 def get_graph() -> Any:
     """
     Returns a cached compiled graph built with the default settings.
@@ -111,9 +119,6 @@ def get_graph() -> Any:
     To use a custom vector store (e.g. in tests), call build_graph()
     directly instead of get_graph().
     """
-    from agentic_rag.storage.vector_store import get_vector_store
- 
-    vector_store = get_vector_store()
-    return build_graph(vector_store=vector_store)
+    return build_graph(vector_store=get_default_vector_store())
 
     

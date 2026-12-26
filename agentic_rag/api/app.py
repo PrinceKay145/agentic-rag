@@ -27,14 +27,10 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     logger.info("Settings loaded | llm={} | vector_store={}", settings.llm_provider, settings.vector_store)
  
-    from agentic_rag.storage.vector_store import get_vector_store
-    vs = get_vector_store()
-    logger.info("Vector store ready | docs={}", vs.count())
- 
-    from agentic_rag.storage.memory_store import get_memory_store
-    get_memory_store()
-    logger.info("Memory store ready")   
- 
+    from agentic_rag.api.dependencies import memory_store_dependency
+    memory_store_dependency()
+    logger.info("Memory store ready")
+
     from agentic_rag.graph.builder import get_graph
     get_graph()
     logger.info("Graph compiled and ready")
