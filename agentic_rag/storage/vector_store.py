@@ -60,13 +60,16 @@ class ChromaVectorStore(BaseVectorStore):
         CHromaDB returns distances (lower = more similar for cosine space)m
         so we convert: relevance_score = 1 - distance.
         """
+        count = self._collection.count()
+        if count == 0:
+            return []
         query_embedding = self._embeddings.embed_query(query)
 
         where_clause = self._build_where(filters) if filters else None
 
         results = self._collection.query(
             query_embeddings=[query_embedding],
-            n_results = min(top_k, self._collection.count() or 1),
+            n_results = min(top_k, count),
             where = where_clause,
             include=["documents", "metadatas", "distances"],
         )
