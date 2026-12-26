@@ -12,28 +12,30 @@ from __future__ import annotations
 import argparse
 import hashlib
 import time 
+from collections.abc import Iterator
 from pathlib import Path
 
 from loguru import logger
 
-from agentic_rag.storage import vector_store
+_BATCH_SIZE = 128
 
-def chunk_text(
-    text: str,
-    chunk_size: int,
-    overlap: int
-) -> list[str]:
-    """
-    Split text into overlapping character-level chunks.
-    Simple and effective for most document types.
-    """
-    chunks = []
-    start = 0
-    while start < len(text):
-        end = start + chunk_size
-        chunks.append(text[start:end].strip())
-        start += chunk_size - overlap
-    return [c for c in chunks if c]
+def _validate_window(chunk_size: int, overlap: int) -> None:
+    if not 0 <= overlap < chunk_size:
+        raise ValueError("Expected 0 <= overlap < chunk_size")
+
+
+def _iter_chunks(text: str, chunk_size: int, overlap: int) -> Iterator[str]:
+    for start in range(0, len(text), chunk_size - overlap):
+        chunk = text[start : start + chunk_size].strip()
+        if chunk:
+            yield chunk
+
+
+def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
+    """Return overlapping character chunks for callers that need a list."""
+    _validate_window(chunk_size, overlap)
+    return list(_iter_chunks(text, chunk_size, overlap))
+
 
 def extract_text(path: Path) -> str:
     """Extract raw text from a PDF or plain text file."""
@@ -62,6 +64,7 @@ def ingest(
     chunk_size: int = 512,
     overlap:int = 64,
 ) -> None:
+    _validate_window(chunk_size, overlap)
     from agentic_rag.storage.vector_store import get_vector_store
 
     vector_store = get_vector_store()
@@ -92,25 +95,28 @@ def ingest(
         if not text.strip():
             logger.warning("No text extracted from {} - skipping", file_path.name)
             continue
-        raw_chunks = chunk_text(text, chunk_size=chunk_size, overlap=overlap)
         doc_id = doc_id_from_path(file_path)
-
-        documents = [
-            {
+        file_size = file_path.stat().st_size
+        documents = []
+        stored = 0
+        for i, chunk in enumerate(_iter_chunks(text, chunk_size, overlap)):
+            documents.append({
                 "doc_id": doc_id,
                 "source": file_path.name,
                 "chunk_index": i,
                 "chunk_text": chunk,
                 "metadata": {
                     "file_path": str(file_path),
-                    "file_size_bytes": file_path.stat().st_size,
+                    "file_size_bytes": file_size,
                     "chunk_size": chunk_size,
                     "overlap": overlap,
                 },
-            }
-            for i, chunk in enumerate(raw_chunks)
-        ]
-        stored = vector_store.add_documents(documents)
+            })
+            if len(documents) == _BATCH_SIZE:
+                stored += vector_store.add_documents(documents)
+                documents = []
+        if documents:
+            stored += vector_store.add_documents(documents)
         total_chunks += stored
         logger.info(
             " {} -> {} chunks ingested (doc_id={})",
