@@ -264,6 +264,16 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["agent_trace"]["validator_method"], "keyword")
         self.assertEqual(data["agent_trace"]["retrieval_attempts"], 1)
 
+    async def test_tracker_selects_experiment_once(self):
+        self.mlflow.set_tracking_uri.assert_called_once_with(
+            self.settings.mlflow_tracking_uri
+        )
+        self.mlflow.set_experiment.assert_called_once_with(
+            self.settings.mlflow_experiment_name
+        )
+        self.mlflow.get_experiment_by_name.assert_not_called()
+        self.mlflow.create_experiment.assert_not_called()
+
     async def test_nonfinite_faithfulness(self):
         for value in (float("nan"), float("inf"), -0.1, 1.1):
             with self.subTest(value=value):
