@@ -60,6 +60,7 @@ class Settings(BaseSettings):
 
     checkpointer: Literal["memory", "sqlite"] = "memory"
     sqlite_path: str = "./data/checkpoints.db"
+    checkpoint_each_step: bool = False
 
     retrieval_top_k: int = Field(default=20, ge=1, le=100)
     rerank_top_k: int = Field(default=0, ge=0)      # 0 = reranker disabled
@@ -184,7 +185,19 @@ def get_checkpointer(settings: Settings | None = None):
     s = settings or get_settings()
 
     if s.checkpointer == "memory":
+        from inspect import signature
+
         from langgraph.checkpoint.memory import MemorySaver
+        from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
+        from agentic_rag.core.schemas import AgentStep, SourceChunk, ValidationStatus
+
+        if "allowed_msgpack_modules" in signature(JsonPlusSerializer).parameters:
+            # Restrict deserialization to the application's persisted schema types.
+            serde = JsonPlusSerializer(
+                allowed_msgpack_modules=[AgentStep, ValidationStatus, SourceChunk]
+            )
+            return MemorySaver(serde=serde)
         return MemorySaver()
     if s.checkpointer == "sqlite":
         import sqlite3

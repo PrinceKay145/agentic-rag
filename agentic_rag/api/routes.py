@@ -8,6 +8,7 @@ GET  /health → system status and component info
 from __future__ import annotations
 
 import time
+from inspect import signature
 
 from fastapi import APIRouter
 from loguru import logger
@@ -63,14 +64,21 @@ async def query(
         state.update(memory_context)
     
     config = None
+    options = {}
     if request.session_id:
         config = {"configurable": {"thread_id": request.session_id}}
+        if (
+            settings.checkpointer == "memory"
+            and not settings.checkpoint_each_step
+            and "durability" in signature(graph.ainvoke).parameters
+        ):
+            options["durability"] = "exit"
     else:
         # Keep the shared session graph intact without persisting anonymous turns.
         graph = graph.copy(update={"checkpointer": None})
 
     t0 = time.perf_counter()
-    final_state = await graph.ainvoke(state, config=config)
+    final_state = await graph.ainvoke(state, config=config, **options)
     latency_ms = int((time.perf_counter() - t0) * 1000)
     logger.info(
         "Graph complete | latency={}ms | steps={}",
