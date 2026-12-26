@@ -248,3 +248,31 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
             state = await self.graph.aget_state({"configurable": {"thread_id": key}})
             self.assertEqual(len(state.values["retrieval_history"]), 1)
         self.assertEqual(set(self.graph.checkpointer.storage), {"one", "two"})
+
+    async def test_memory_checkpoints_at_turn_boundaries(self):
+        from inspect import signature
+
+        if "durability" not in signature(self.graph.ainvoke).parameters:
+            self.skipTest("This LangGraph version only supports step checkpoints")
+        self.score.side_effect = [0.1, 0.9, 0.9, 0.9]
+        config = {"configurable": {"thread_id": "named"}}
+        first = await self.query(session_id="named")
+        self.assertEqual(first["agent_trace"]["retrieval_attempts"], 2)
+        first_state = await self.graph.aget_state(config)
+        self.assertEqual(len(first_state.values["retrieval_history"]), 2)
+        self.assertEqual(first_state.values["sources"][0].doc_id, "A")
+        self.assertEqual(first_state.values["validation_status"].value, "passed")
+        self.assertEqual(first_state.values["steps"][-1].value, "synthesise")
+        self.search.return_value = [chunk("B", "80 seats")]
+        self.answer = "80 seats [1]"
+        await self.query(session_id="named")
+        history = [entry async for entry in self.graph.aget_state_history(config)]
+        self.assertEqual(
+            [x.values["answer"] for x in history], ["80 seats [1]", "50 seats [1]"]
+        )
+        self.assertEqual(len(history[0].values["retrieval_history"]), 1)
+        with patch.object(self.settings, "checkpoint_each_step", True):
+            await self.query(session_id="debug")
+        debug = {"configurable": {"thread_id": "debug"}}
+        snapshots = [entry async for entry in self.graph.aget_state_history(debug)]
+        self.assertGreater(len(snapshots), 1)

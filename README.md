@@ -103,6 +103,18 @@ Every layer is swappable via environment variable. No code changes required.
 
 ---
 
+## Session checkpoint cost
+
+On LangGraph versions with the durability option, named API requests using
+the in-memory saver persist state at graph exit. This keeps the final state
+and retry trace for each completed turn. Intermediate snapshots and mid-turn
+recovery are unavailable in this mode. Set `CHECKPOINT_EACH_STEP=true` to
+retain per-step checkpoints for debugging. Restart the worker after changing it.
+
+Named session history still grows with the number of turns. Anonymous
+requests do not persist checkpoints. Other savers, direct graph calls and
+older LangGraph versions keep their existing durability behavior.
+
 ## Experiment tracking
 
 Every request logs to MLflow automatically:
