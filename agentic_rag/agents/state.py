@@ -16,7 +16,6 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from langgraph.graph import MessagesState
-from sympy.interactive import session
 
 from agentic_rag.core.schemas import AgentStep, SourceChunk, ValidationStatus
 

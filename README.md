@@ -60,6 +60,22 @@ API docs at `http://localhost:8000/docs`
 
 ---
 
+## Offline development loop
+
+From the repository root, run the query regressions in a fresh Python process.
+The suite uses the actual API and graph with synthetic evidence and stubbed
+external services. It needs no running model, vector database or provider key.
+
+```bash
+python -m unittest discover -s tests -p test_query.py
+```
+
+For a single change, append `-k checkpoint_isolation` or another test name
+fragment. This avoids loading unrelated pytest plugins. Before opening a PR,
+run `python -m pytest -q` to include the entire suite and pytest plugins.
+Avoid reloading the suite in a long-lived interpreter because its fixtures
+temporarily replace modules. These checks do not measure real model quality.
+
 ## Query example
 
 ```bash
