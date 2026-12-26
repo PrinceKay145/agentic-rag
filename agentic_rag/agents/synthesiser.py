@@ -10,7 +10,7 @@ Responsibilities:
 
 from __future__ import annotations
  
-import math
+import re
 from typing import Any
  
 from loguru import logger
@@ -26,7 +26,8 @@ _SYSTEM_PROMPT = """\
     2. If the context does not contain enough information to answer, say so clearly.
     3. Do not invent facts, add external knowledge, or speculate.
     4. Be concise — prefer 2–4 sentences per distinct point.
-    5. Never include a preamble like "Based on the context..." — start directly. 
+    5. If sources disagree, name the conflict and cite both positions.
+    6. Never include a preamble like "Based on the context..." — start directly.
     """
 
 _USER_TEMPLATE = """\
@@ -57,8 +58,10 @@ def make_synthesiser_node(llm: Any):
             len(chunks),
             validation_status.value,
         )
-        if not chunks:
-            logger.warning("Synthesiser | no chunks available — returning fallback answer")
+        # Never renumber evidence by silently dropping a malformed chunk.
+        sources = _build_sources(chunks)
+        if not chunks or len(sources) != len(chunks):
+            logger.warning("Synthesiser | missing or malformed source evidence")
             return {
                 "answer": (
                     "I could not find relevant information to answer your question. "
@@ -74,14 +77,17 @@ def make_synthesiser_node(llm: Any):
  
         # ── Generate answer ───────────────────────────────────────────────────
         answer = _generate_answer(llm, query, context_str)
-        logger.info("Synthesiser | answer length={} chars", len(answer))
- 
-        # ── Post-synthesis faithfulness score ─────────────────────────────────
-        faithfulness = _score_faithfulness(query, answer, chunks, llm)
-        logger.info("Synthesiser | faithfulness_score={:.3f}", faithfulness or 0.0)
- 
-        # ── Build SourceChunk list ────────────────────────────────────────────
-        sources = _build_sources(chunks)
+        if answer is None:
+            answer = "An error occurred while generating the answer. Please try again."
+            faithfulness = None
+        elif not _valid_citations(answer, len(sources)):
+            answer = "I could not verify the answer against the available sources."
+            faithfulness = None
+        else:
+            faithfulness = _score_faithfulness(query, answer, chunks, llm)
+            if validation_status == ValidationStatus.SKIPPED:
+                answer = "Unverified context. " + answer
+        logger.info("Synthesiser | faithfulness_score={}", faithfulness)
  
         return {
             "answer": answer,
@@ -94,6 +100,20 @@ def make_synthesiser_node(llm: Any):
 # ── Context builder ───────────────────────────────────────────────────────────
  
  
+def _valid_citations(answer: str, count: int) -> bool:
+    """Check [N] references against the exact ordered prompt sources."""
+    # Inline code and Markdown links are not evidence references.
+    answer = re.sub(r"`[^`]*`|\[[^\[\]\n]*\]\([^)\n]*\)", "", answer)
+    references = re.findall(r"\[([0-9]+)\]", answer)
+    remaining = re.sub(r"\[[0-9]+\]", "", answer)
+    valid = {str(i) for i in range(1, count + 1)}
+    return (
+        bool(references)
+        and "[" not in remaining and "]" not in remaining
+        and set(references) <= valid
+    )
+
+
 def _build_context(chunks: list[dict[str, Any]]) -> str:
     """
     Format chunks into a numbered context block for the prompt.
@@ -110,7 +130,7 @@ def _build_context(chunks: list[dict[str, Any]]) -> str:
 # ── Answer generation ─────────────────────────────────────────────────────────
  
  
-def _generate_answer(llm: Any, query: str, context: str) -> str:
+def _generate_answer(llm: Any, query: str, context: str) -> str | None:
     """
     Call the LLM with the system prompt + numbered context and return
     the raw answer string.
@@ -130,10 +150,7 @@ def _generate_answer(llm: Any, query: str, context: str) -> str:
         return response.content.strip()
     except Exception as e:
         logger.error("Synthesiser LLM call failed: {}", e)
-        return (
-            "An error occurred while generating the answer. "
-            "Please try again."
-        )
+        return None
  
  
 # ── Post-synthesis faithfulness scoring ───────────────────────────────────────
@@ -178,7 +195,8 @@ def _score_faithfulness(
         if isinstance(score, (list, tuple)):
             score = score[0]
  
-        return round(float(score), 4) if score is not None else None
+        value = float(score)
+        return round(value, 4) if 0.0 <= value <= 1.0 else None
  
     except Exception as e:
         logger.warning("Post-synthesis faithfulness scoring failed: {}", e)

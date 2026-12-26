@@ -127,6 +127,7 @@ class MLflowTracker:
             "embedding_provider": payload.embedding_provider,
             "vector_store": payload.vector_store,
             "validation_status": payload.validation_status,
+            "validator_method": payload.validator_method or "unknown",
             "query": response.query[:200],      #truncate for readability,
         })
 

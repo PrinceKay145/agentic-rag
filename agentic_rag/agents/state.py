@@ -14,12 +14,16 @@ the validator write 'validation_passed'; the Synthesiser write 'answer'.
 from __future__ import annotations
 
 from typing import Annotated, Any
-import operator
 
 from langgraph.graph import MessagesState
 from sympy.interactive import session
 
 from agentic_rag.core.schemas import AgentStep, SourceChunk, ValidationStatus
+
+def _request_history(previous: list, update: list) -> list:
+    """initial_state sends [] at turn start. Nodes append nonempty updates."""
+    return previous + update if update else []
+
 
 class GraphState(MessagesState):
     """
@@ -53,12 +57,10 @@ class GraphState(MessagesState):
     BaseVectorStore.similarity_search() output. The Validator reads these 
     to score relevance; the Synthesiser reads them to build the answer.
 
-    Uses Annotated[..., operator.add] so LangGraph appends new chunks
-    across retry loops rather than overwritting the previous batch.
-    Not used directly - replaced each attempt. See retrieval_history. 
+    Replaced each attempt. See retrieval_history for earlier batches.
     """
 
-    retrieval_history: Annotated[list[list[dict[str,Any]]],operator.add]
+    retrieval_history: Annotated[list[list[dict[str, Any]]], _request_history]
     """
     Accumulates chunk batches across retry attempts.
     retrieveal_history[0] = first attempt, retrieval_history[1] = second, etc.
@@ -76,7 +78,9 @@ class GraphState(MessagesState):
     """Detailed outcome - passed / failed / skipped."""
 
     validation_score: float | None
-    """Last RAGAS faithfulnes score. NOne when validator is skipped."""
+    """Last RAGAS context relevance score, if available."""
+
+    validator_method: str | None
 
     retrieval_attempts: int
     """
@@ -85,11 +89,10 @@ class GraphState(MessagesState):
     to enforce MAX_RETRIEVAL_ATTEMPTS.
     """
 
-    steps: Annotated[list[AgentStep], operator.add]
+    steps: Annotated[list[AgentStep], _request_history]
     """
     Ordered execution log - every node appends its AgentStep enum value.
-    operator.add means LangGraph accumulates across calls rather than overwriting, 
-    giving a full trace automatically.
+    The trace covers only this request, including retries.
     """
 
     answer:str
@@ -133,6 +136,7 @@ def initial_state(
         "validation_passed":False,
         "validation_status": ValidationStatus.SKIPPED,
         "validation_score": None,
+        "validator_method": None,
         "retrieval_attempts": 0,
         "steps":[],
         "answer":"",
