@@ -101,6 +101,44 @@ class QueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status_code, 200, result.text)
         return result.json()
 
+    async def test_worker_reuses_store_for_graph_and_health(self):
+        from agentic_rag.api import dependencies
+        from agentic_rag.api.app import create_app, lifespan
+        from agentic_rag.graph import builder
+        from agentic_rag.storage import vector_store
+
+        self.addCleanup(builder.get_graph.cache_clear)
+        self.addCleanup(builder.get_default_vector_store.cache_clear)
+        self.addCleanup(dependencies._redis_store.cache_clear)
+        store = Mock()
+        store.count.side_effect = [2, 3]
+        factory = self.enterContext(
+            patch.object(vector_store, "get_vector_store", return_value=store)
+        )
+        build = self.enterContext(patch.object(builder, "build_graph"))
+        memory = self.enterContext(patch.object(dependencies, "get_memory_store"))
+        self.enterContext(patch.object(self.settings, "memory_store", "redis"))
+        app = create_app()
+        async with lifespan(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://offline"
+            ) as client:
+                for expected in (2, 3):
+                    response = await client.get("/health")
+                    self.assertEqual(
+                        response.json()["vector_store_doc_count"], expected
+                    )
+                    self.assertIs(
+                        dependencies.memory_store_dependency(), memory.return_value
+                    )
+        factory.assert_called_once_with()
+        build.assert_called_once_with(vector_store=store)
+        memory.assert_called_once_with()
+        self.settings.memory_store = "dict"
+        dependencies.memory_store_dependency()
+        dependencies.memory_store_dependency()
+        self.assertEqual(memory.call_count, 3)
+
     async def test_supported(self):
         data = await self.query()
         self.assertEqual(data["answer"], "50 seats [1]")

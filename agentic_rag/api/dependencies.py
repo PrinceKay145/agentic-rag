@@ -7,13 +7,13 @@ fully initialised objects and focus only on request/response logic.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import Annotated, Any
 from fastapi import Depends, Header, HTTPException, status
 from agentic_rag.core.config import get_settings
 from agentic_rag.core.interfaces import BaseMemoryStore, BaseVectorStore
-from agentic_rag.graph.builder import get_graph
+from agentic_rag.graph.builder import get_default_vector_store, get_graph
 from agentic_rag.storage.memory_store import get_memory_store
-from agentic_rag.storage.vector_store import get_vector_store
 
 def graph_dependency() -> Any:
     """Returns the compiled LangGraph graph (cached singleton)."""
@@ -21,10 +21,18 @@ def graph_dependency() -> Any:
 
 def vector_store_dependency() -> BaseVectorStore:
     """Returns the vector store instance (cached singleton)."""
-    return get_vector_store()
+    return get_default_vector_store()
+
+
+@lru_cache(maxsize=1)
+def _redis_store() -> BaseMemoryStore:
+    return get_memory_store()
+
 
 def memory_store_dependency() -> BaseMemoryStore:
-    """Returns the memory store instance (cached singleton)."""
+    """Reuse the Redis pool, without extending the lifetime of local session data."""
+    if get_settings().memory_store == "redis":
+        return _redis_store()
     return get_memory_store()
 
 def verify_api_key(x_api_key: Annotated[str | None, Header()] = None) -> None:
