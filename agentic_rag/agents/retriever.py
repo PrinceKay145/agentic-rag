@@ -11,6 +11,8 @@ the same chunks the Validator already rejected
 
 from __future__ import annotations
 
+from functools import lru_cache
+from threading import Lock
 from typing import Any
 
 from loguru import logger
@@ -88,6 +90,22 @@ def make_retriever_node(
  
     return retrieve
 
+# Serialize cold loads and predictions on the single worker-local model.
+_reranker_lock = Lock()
+
+
+@lru_cache(maxsize=1)
+def _get_reranker():
+    try:
+        from sentence_transformers import CrossEncoder
+    except ImportError as e:
+        raise ImportError(
+            "Reranking requires sentence-transformers. "
+            "It should already be installed - check your environment."
+        ) from e
+    return CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+
+
 def _rerank(
     query: str,
     chunks: list[dict[str, Any]],
@@ -98,22 +116,11 @@ def _rerank(
     Cross-encoder reranker - scores each (query, chunk) pair and returns
     the top_k highest-scoring chunks.
 
-    Model: cross-encoder/ms-macro-MiniLM-L6-v2
-    Latency: ~100-300ms for 20 candidates on CPU.
-
-    Only imported when RERANK_TOP_K > 0 so sentence-transformers isn't 
-    loaded at all in configs where reranking is disabled.
+    Load the cross-encoder only on the first nonempty reranking request.
     """
-    try: 
-        from sentence_transformers import CrossEncoder
-    except ImportError as e:
-        raise ImportError(
-            "Reranking requires sentence-transformers. "
-            "It should already be installed - check your environment."
-        ) from e
-    model = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
     pairs = [(query,chunk["chunk_text"]) for chunk in chunks]
-    scores = model.predict(pairs)
+    with _reranker_lock:
+        scores = _get_reranker().predict(pairs)
 
     ranked = sorted(
         zip(chunks, scores),
